@@ -48,8 +48,10 @@
       <ol class="steps">
         <li><strong>Configure.</strong> Put environment-specific values in <code>config.json</code>, <code>config.yaml</code>, or <code>config.yml</code>.</li>
         <li><strong>Template.</strong> Reference those values from Kubernetes YAML under <code>templates/&lt;namespace&gt;/</code>.</li>
-        <li><strong>Generate.</strong> Run <code>maniplacer generate</code>; validated output is written below <code>manifests/&lt;namespace&gt;/</code>.</li>
+        <li><strong>Generate.</strong> Run <code>maniplacer generate</code>; validated output is written below <code>manifests/&lt;namespace&gt;/</code>. A version is published only once every template renders, so a failed run leaves the previous version as the latest.</li>
+        <li><strong>Apply.</strong> Run <code>maniplacer apply</code>; every YAML document in the latest version is checked, then applied.</li>
       </ol>
+      <p>The namespace you generate for is the namespace of the rendered resources: templates see it as <code>{{ .namespace }}</code>. An explicit <code>--namespace</code> overrides the config's <code>namespace</code>; without the flag, a config that names a different namespace is an error.</p>
     </section>
     <section id="example" aria-labelledby="example-title">
       <h2 id="example-title">Config to template to output</h2>

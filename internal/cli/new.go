@@ -54,24 +54,7 @@ This will set up independent repos 'frontend' and 'backend' inside your project,
 
 		repoPath := filepath.Join(currentPath, name)
 
-		// Check if repo already exists
-		if _, err := os.Stat(repoPath); err == nil {
-			return fmt.Errorf("repository '%s' already exists", name)
-		}
-
-		if err = os.MkdirAll(repoPath, utils.DirPermission); err != nil {
-			return fmt.Errorf("could not create %s repo: %w", name, err)
-		}
-
-		dirs := []string{"", "manifests", "templates"}
-
-		for _, dir := range dirs {
-			if err = os.MkdirAll(filepath.Join(repoPath, dir), utils.DirPermission); err != nil {
-				return fmt.Errorf("could not create %s repo: %w", name, err)
-			}
-		}
-
-		if err := utils.CreateConfigFile(repoPath, utils.FormatJSON); err != nil {
+		if err := createRepository(repoPath); err != nil {
 			return err
 		}
 

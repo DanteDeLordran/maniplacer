@@ -3,7 +3,9 @@ package utils
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,9 @@ type ManiplacerProject struct {
 	Description string `json:"description"`
 }
 
+// CreateManiplacerProject writes the project marker into path. It fails with an
+// error wrapping fs.ErrExist if path is already a project, so an existing
+// marker is never overwritten.
 func CreateManiplacerProject(path string) error {
 	config := ManiplacerProject{
 		Version:     Version,
@@ -26,7 +31,24 @@ func CreateManiplacerProject(path string) error {
 		return fmt.Errorf("failed to marshal config: %w", err)
 	}
 
-	return os.WriteFile(filepath.Join(path, ManiplacerMarker), data, FilePermission)
+	return writeNewFile(filepath.Join(path, ManiplacerMarker), data)
+}
+
+// writeNewFile creates path and writes data to it, failing with an error that
+// wraps fs.ErrExist instead of replacing a file that is already there.
+func writeNewFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, FilePermission)
+	if err != nil {
+		return err
+	}
+
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(path)
+		return err
+	}
+
+	return f.Close()
 }
 
 func IsValidProject() bool {
@@ -43,16 +65,48 @@ func IsValidProject() bool {
 	return true
 }
 
-func ConfirmMessage(message string) bool {
-	fmt.Printf("%s [y/N]: ", message)
-	reader := bufio.NewReader(os.Stdin)
-	input, err := reader.ReadString('\n')
-	if err != nil {
-		fmt.Printf("Could not read input due to: %s\n", err)
-		os.Exit(1)
+// input is shared by every prompt. A reader per prompt would buffer ahead and
+// swallow answers meant for later prompts when they are piped in together.
+var input = bufio.NewReader(os.Stdin)
+
+// SetInput makes prompts read from r instead of standard input and returns a
+// function that restores the previous source. It exists for tests.
+func SetInput(r io.Reader) (restore func()) {
+	previous := input
+	input = bufio.NewReader(r)
+	return func() { input = previous }
+}
+
+// Prompt prints message and returns the next line of input with surrounding
+// whitespace trimmed. A last line without a trailing newline is still returned;
+// io.EOF is returned only when no input is left.
+func Prompt(message string) (string, error) {
+	fmt.Print(message)
+
+	line, err := input.ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
+		// Keep later output off the prompt line
+		fmt.Println()
+		return "", err
 	}
-	input = strings.TrimSpace(strings.ToLower(input))
-	return input == "y" || input == "yes"
+
+	return strings.TrimSpace(line), nil
+}
+
+// ConfirmMessage asks a yes/no question that defaults to no. When there is no
+// answer to read, such as when input is closed or piped answers run out, the
+// default applies.
+func ConfirmMessage(message string) bool {
+	answer, err := Prompt(fmt.Sprintf("%s [y/N]: ", message))
+	if err != nil {
+		if !errors.Is(err, io.EOF) {
+			fmt.Fprintf(os.Stderr, "Could not read input: %s\n", err)
+		}
+		return false
+	}
+
+	answer = strings.ToLower(answer)
+	return answer == "y" || answer == "yes"
 }
 
 // starterConfig is the seed content written into a new repo's config file. An
@@ -100,7 +154,8 @@ healthPath: /healthz
 )
 
 // CreateConfigFile writes a starter config file of the given type (json, yaml or
-// yml; anything else falls back to json) into path.
+// yml; anything else falls back to json) into path. An existing config file is
+// left untouched and reported as an error.
 func CreateConfigFile(path string, filetype string) error {
 	filetype = strings.ToLower(strings.TrimPrefix(filetype, "."))
 
@@ -113,7 +168,7 @@ func CreateConfigFile(path string, filetype string) error {
 	}
 
 	configPath := filepath.Join(path, fmt.Sprintf("%s.%s", ConfigFileName, filetype))
-	if err := os.WriteFile(configPath, []byte(content), FilePermission); err != nil {
+	if err := writeNewFile(configPath, []byte(content)); err != nil {
 		return fmt.Errorf("failed to create config file: %w", err)
 	}
 
