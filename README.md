@@ -18,6 +18,11 @@ Maniplacer helps you manage Kubernetes manifests efficiently by:
 - **In progress**: `deployed` is registered but currently a placeholder
 - **Planned**: Config-file naming convention for automatic namespace apply
 
+### Known Limitations
+
+- **Target cluster**: `apply` uses the current kubeconfig context without confirming it and has no dry-run, so check `kubectl config current-context` first.
+- **Test coverage**: `apply` is tested against a fake Kubernetes client, not a real cluster.
+
 ## Features
 
 - **Project Management**: Initialize projects and create repositories with `init` and `new`
@@ -148,7 +153,7 @@ maniplacer generate --dry-run -n production -r myapp
 ### 6. Apply Latest Generated Manifests
 
 ```bash
-# Apply latest generated manifests to the cluster configured by ~/.kube/config
+# Apply latest generated manifests to the current context of KUBECONFIG or ~/.kube/config
 maniplacer apply myapp -n production
 ```
 
@@ -324,7 +329,7 @@ a cluster. Pass `--strict=false` for the previous lenient behaviour; `apply` sti
 checks namespaces.
 
 ### `maniplacer apply`
-Apply the latest generated manifest version for a repository to the Kubernetes cluster configured by `~/.kube/config`.
+Apply the latest generated manifest version for a repository to the current context of `KUBECONFIG`, falling back to `~/.kube/config`.
 
 ```bash
 # Apply latest generated manifests in the default namespace

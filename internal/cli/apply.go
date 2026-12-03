@@ -32,6 +32,8 @@ var applyCmd = &cobra.Command{
 	Short: "Apply generated Kubernetes manifests for a repository",
 	Long: `Apply the latest generated Kubernetes manifests for a repository.
 
+The target cluster is the current context of the KUBECONFIG environment variable, falling back to ~/.kube/config.
+
 Every YAML document in every manifest of the latest version is applied with server-side apply. Before anything is sent, apply checks that each document is a Kubernetes object, that none sets a namespace other than --namespace, and that the cluster knows every kind; any problem stops the run before a resource changes.
 
 Namespaced resources are applied to --namespace, which is offered for creation if it does not exist. Cluster-scoped resources are applied without a namespace.`,
@@ -95,13 +97,11 @@ func init() {
 }
 
 func initKubeClients() error {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return fmt.Errorf("could not get home dir: %w", err)
-	}
-
-	kubeconfig := filepath.Join(homeDir, ".kube", "config")
-	config, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	// Matches kubectl: KUBECONFIG when set, otherwise ~/.kube/config
+	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+		clientcmd.NewDefaultClientConfigLoadingRules(),
+		&clientcmd.ConfigOverrides{},
+	).ClientConfig()
 	if err != nil {
 		return fmt.Errorf("could not build kubeconfig: %w", err)
 	}
