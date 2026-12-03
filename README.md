@@ -12,7 +12,7 @@ Maniplacer helps you manage Kubernetes manifests efficiently by:
 
 ## Project Status
 
-- **Latest tagged release**: `1.4.0`
+- **Latest release**: see [GitHub Releases](https://github.com/DanteDeLordran/maniplacer/releases); the version comes from the release tag
 - **Runtime and tooling**: Go `1.25`, Cobra CLI, Kubernetes `client-go`
 - **Implemented commands**: `init`, `new`, `add`, `remove`, `generate`, `list`, `prune`, `docs`, `update`, `version`, `completion`, and `apply`
 - **In progress**: `deployed` is registered but currently a placeholder
@@ -620,40 +620,17 @@ make release
 
 ### Publishing a Release
 
-Releases are built from version tags after `develop` has been merged into
-`main`. The release workflow runs tests, builds and verifies every supported
-binary, creates checksums and provenance attestations, and publishes the GitHub
-release.
+`main` is the only long-lived branch. CI runs only for releases: pushing a
+version tag starts `.github/workflows/release.yml`, which first runs the tests
+on Linux, macOS, and Windows and the static analysis in `ci.yml`. Only if they
+pass does it build every supported binary with the tag as its version, verify
+it, create checksums and provenance attestations, and publish the GitHub
+release. Pull requests and pushes to `main` do not run CI, so run `make test`
+and `make lint` before merging.
 
-#### 1. Push `develop`
+#### 1. Update local `main`
 
-```bash
-git switch develop
-git push origin develop
-```
-
-This starts the CI workflow for `develop`.
-
-#### 2. Open and merge a pull request
-
-```bash
-gh pr create \
-  --base main \
-  --head develop \
-  --title "Release preparation for 1.5.0" \
-  --body "Prepare Maniplacer 1.5.0 for release."
-```
-
-Wait for all CI checks to pass, review the pull request, and merge it without
-deleting the long-lived `develop` branch:
-
-```bash
-gh pr merge --merge
-```
-
-You can also create and merge the pull request from the GitHub website.
-
-#### 3. Update local `main`
+After merging your pull requests:
 
 ```bash
 git switch main
@@ -663,20 +640,22 @@ git log --oneline -5
 
 Confirm that the merged changes appear in the log before creating the tag.
 
-#### 4. Create and push the version tag
+#### 2. Create and push the version tag
 
 Use semantic versioning and follow the repository's existing tag style without
-a `v` prefix:
+a `v` prefix. The tag becomes the CLI version: `maniplacer --version` prints it,
+and `maniplacer update` compares against it.
 
 ```bash
 git tag -a 1.5.0 -m "Maniplacer 1.5.0"
 git push origin 1.5.0
 ```
 
-Pushing the tag starts `.github/workflows/release.yml`. The tagged commit is
-what gets built, so always create the tag from the updated `main` branch.
+The tagged commit is what gets built, so always create the tag from the updated
+`main` branch. If a CI job fails, nothing is published; fix the problem on
+`main` and push a new tag.
 
-#### 5. Monitor the release
+#### 3. Monitor the release
 
 ```bash
 gh run list --workflow=release.yml
