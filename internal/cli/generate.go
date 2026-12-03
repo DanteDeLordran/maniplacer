@@ -1,11 +1,12 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -135,15 +136,11 @@ func promptForConfigChoice(candidates []ConfigCandidate) (string, ConfigFormat, 
 		fmt.Printf("  %d) %s\n", i+1, candidate.Filename)
 	}
 
-	fmt.Printf("\nPlease choose which config file to use (1-%d): ", len(candidates))
-
-	reader := bufio.NewReader(os.Stdin)
-	input, err := reader.ReadString('\n')
+	input, err := utils.Prompt(fmt.Sprintf("\nPlease choose which config file to use (1-%d): ", len(candidates)))
 	if err != nil {
 		return "", "", fmt.Errorf("failed to read user input: %w", err)
 	}
 
-	input = strings.TrimSpace(input)
 	choice, err := strconv.Atoi(input)
 	if err != nil {
 		return "", "", fmt.Errorf("invalid input '%s': please enter a number", input)
@@ -218,9 +215,10 @@ Example usage:
 Notes:
 - The current directory must be a valid Maniplacer project (contain a '.maniplacer' file).
 - The specified namespace must exist under the 'templates' directory.
-- Each run writes to a timestamped output folder.
+- Templates see the namespace being generated as {{ .namespace }}. An explicit --namespace overrides the config's 'namespace' value; without the flag, a config that names a different namespace is an error.
+- Each run writes to a new timestamped output folder, published only once every template has rendered. A failed run leaves the previous version as the latest.
 - Use --dry-run to validate without writing files.
-- Generation is strict by default: a template referencing a key that is absent from the config is an error, and rendered output must be valid YAML. Pass --strict=false to fall back to the lenient behaviour.`,
+- Generation is strict by default: a template referencing a key that is absent from the config is an error, every rendered YAML document must be valid, and no resource may set a namespace other than the one being generated. Pass --strict=false to fall back to the lenient behaviour.`,
 	Args: cobra.MaximumNArgs(0),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		logger := utils.LoggerFromContext(cmd.Context())
@@ -257,15 +255,6 @@ Notes:
 		templateDir := target.TemplatesDir()
 		if _, err := os.Stat(templateDir); err != nil {
 			return fmt.Errorf("template directory '%s' not found: %w", templateDir, err)
-		}
-
-		files, err := os.ReadDir(templateDir)
-		if err != nil {
-			return fmt.Errorf("could not read template directory: %w", err)
-		}
-
-		if len(files) == 0 {
-			return fmt.Errorf("template namespace '%s' is empty", target.Namespace)
 		}
 
 		// Find and load configuration file
@@ -345,67 +334,178 @@ Notes:
 
 		fmt.Printf("Successfully loaded configuration with %d top-level keys\n", len(config))
 
-		// Generate output directory with timestamp
-		timestamp := time.Now().Format("2006-01-02_15-04-05")
-		outputDir := filepath.Join(target.ManifestsDir(), timestamp)
+		explicitNamespace := cmd.Flags().Changed("namespace")
+		data, err := templateData(config, target.Namespace, explicitNamespace)
+		if err != nil {
+			return err
+		}
+		if configured, ok := config["namespace"].(string); ok && configured != "" && configured != target.Namespace {
+			fmt.Printf("Using namespace '%s' from --namespace instead of '%s' from the config\n", target.Namespace, configured)
+		}
 
-		if !dryRun {
-			if err := os.MkdirAll(outputDir, utils.DirPermission); err != nil {
-				return fmt.Errorf("could not create output directory '%s': %w", outputDir, err)
-			}
-			fmt.Printf("Output directory: %s\n", outputDir)
-		} else {
+		if dryRun {
 			fmt.Printf("Dry-run mode: no files will be written\n")
 		}
 
-		// Process templates
-		successCount := 0
-		errorCount := 0
-
-		for _, file := range files {
-			if file.IsDir() {
-				continue // Skip directories
-			}
-
-			templatePath := filepath.Join(templateDir, file.Name())
-
-			if err := processTemplate(cmd.Context(), templatePath, outputDir, file.Name(), config, dryRun, strict); err != nil {
-				logger.Debug("failed to process template", "file", file.Name(), "error", err)
-				fmt.Printf("Warning: Failed to process template '%s': %s\n", file.Name(), err)
-				errorCount++
-			} else {
-				if dryRun {
-					fmt.Printf("Would generate: %s\n", file.Name())
-				} else {
-					fmt.Printf("Generated: %s\n", filepath.Join(outputDir, file.Name()))
-				}
-				successCount++
-			}
-		}
-
-		fmt.Printf("\nGeneration complete: %d successful, %d errors\n", successCount, errorCount)
-
-		if errorCount > 0 {
-			return fmt.Errorf("generation completed with %d errors", errorCount)
-		}
-
-		return nil
+		_, err = generateManifests(cmd.Context(), generateOptions{
+			TemplateDir: templateDir,
+			OutputDir:   target.ManifestsDir(),
+			StagingRoot: filepath.Join(target.RepoPath(), "manifests", stagingDirName),
+			Namespace:   target.Namespace,
+			Data:        data,
+			Strict:      strict,
+			DryRun:      dryRun,
+			Now:         time.Now,
+			Out:         cmd.OutOrStdout(),
+		})
+		return err
 	},
 }
 
-// processTemplate renders a single template into memory, validates the result,
-// and only then writes it out. Rendering before writing means a failed template
-// can never leave a partial manifest behind.
+// stagingDirName is the directory under <repo>/manifests where versions are
+// assembled before they are published. Its leading dot can't occur in a valid
+// namespace, so it never collides with manifests/<namespace>.
+const stagingDirName = ".staging"
+
+// templateData returns the values templates render with: the config, with
+// "namespace" set to the namespace being generated, so rendered resources land
+// where --namespace says and where apply will look for them. An explicit
+// --namespace overrides the config's value; without one, a config naming a
+// different namespace is rejected rather than silently rewritten.
+func templateData(config map[string]any, namespace string, explicit bool) (map[string]any, error) {
+	if value, ok := config["namespace"]; ok && value != nil && value != "" && !explicit {
+		configured, isString := value.(string)
+		if !isString {
+			return nil, fmt.Errorf("config value 'namespace' must be a string, got %v", value)
+		}
+		if configured != namespace {
+			return nil, fmt.Errorf("the config sets namespace '%s', but --namespace defaults to '%s'; pass --namespace %s to generate for %s, or --namespace %s to override the config",
+				configured, namespace, configured, configured, namespace)
+		}
+	}
+
+	data := make(map[string]any, len(config)+1)
+	maps.Copy(data, config)
+	data["namespace"] = namespace
+
+	return data, nil
+}
+
+// generateOptions describes one generate run.
+type generateOptions struct {
+	TemplateDir string
+	// OutputDir receives each published version: manifests/<namespace>.
+	OutputDir string
+	// StagingRoot is where a version is assembled before it is published. It
+	// must be outside OutputDir and on the same filesystem.
+	StagingRoot string
+	Namespace   string
+	Data        map[string]any
+	Strict      bool
+	DryRun      bool
+	Now         func() time.Time
+	Out         io.Writer
+}
+
+// generateManifests renders every template and, unless this is a dry run,
+// publishes the results together as one new version, returning its directory.
+// If any template fails, nothing is published and the previous version stays
+// the latest.
+func generateManifests(ctx context.Context, opts generateOptions) (string, error) {
+	entries, err := os.ReadDir(opts.TemplateDir)
+	if err != nil {
+		return "", fmt.Errorf("could not read template directory: %w", err)
+	}
+
+	type manifest struct {
+		name string
+		data []byte
+	}
+	var manifests []manifest
+	failed := 0
+
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+
+		data, err := renderTemplate(filepath.Join(opts.TemplateDir, entry.Name()), entry.Name(), opts.Data, opts.Strict, opts.Namespace)
+		if err != nil {
+			fmt.Fprintf(opts.Out, "Warning: Failed to process template '%s': %s\n", entry.Name(), err)
+			failed++
+			continue
+		}
+		manifests = append(manifests, manifest{name: entry.Name(), data: data})
+	}
+
+	if failed > 0 {
+		fmt.Fprintf(opts.Out, "\nGeneration failed: %d successful, %d errors. No manifests were written.\n", len(manifests), failed)
+		return "", fmt.Errorf("generation failed with %d errors", failed)
+	}
+	if len(manifests) == 0 {
+		return "", fmt.Errorf("template namespace '%s' is empty", opts.Namespace)
+	}
+
+	if opts.DryRun {
+		for _, m := range manifests {
+			fmt.Fprintf(opts.Out, "Would generate: %s\n", m.name)
+		}
+		fmt.Fprintf(opts.Out, "\nGeneration complete: %d successful, 0 errors\n", len(manifests))
+		return "", nil
+	}
+
+	if err := os.MkdirAll(opts.StagingRoot, utils.DirPermission); err != nil {
+		return "", fmt.Errorf("could not create staging directory: %w", err)
+	}
+	stagingDir, err := os.MkdirTemp(opts.StagingRoot, opts.Namespace+"-")
+	if err != nil {
+		return "", fmt.Errorf("could not create staging directory: %w", err)
+	}
+
+	published := false
+	defer func() {
+		if !published {
+			os.RemoveAll(stagingDir)
+		}
+	}()
+
+	for _, m := range manifests {
+		if err := os.WriteFile(filepath.Join(stagingDir, m.name), m.data, utils.FilePermission); err != nil {
+			return "", fmt.Errorf("could not write %s: %w", m.name, err)
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
+	versionDir, err := publishVersion(stagingDir, opts.OutputDir, opts.Now)
+	if err != nil {
+		return "", err
+	}
+	published = true
+
+	fmt.Fprintf(opts.Out, "Output directory: %s\n", versionDir)
+	for _, m := range manifests {
+		fmt.Fprintf(opts.Out, "Generated: %s\n", filepath.Join(versionDir, m.name))
+	}
+	fmt.Fprintf(opts.Out, "\nGeneration complete: %d successful, 0 errors\n", len(manifests))
+
+	return versionDir, nil
+}
+
+// renderTemplate renders a single template into memory.
 //
 // In strict mode a template that references a key missing from the config is an
-// error instead of silently rendering "<no value>", and the rendered output must
-// parse as YAML.
-func processTemplate(ctx context.Context, templatePath, outputDir, filename string, config map[string]any, dryRun, strict bool) error {
-	logger := utils.LoggerFromContext(ctx)
-
+// error instead of silently rendering "<no value>", every YAML document in the
+// output must parse, and no document may set a namespace other than namespace.
+func renderTemplate(templatePath, filename string, data map[string]any, strict bool, namespace string) ([]byte, error) {
 	content, err := os.ReadFile(templatePath)
 	if err != nil {
-		return fmt.Errorf("could not read template file: %w", err)
+		return nil, fmt.Errorf("could not read template file: %w", err)
 	}
 
 	templ := template.New(filename).Funcs(templates.ManiplacerFuncs)
@@ -415,32 +515,27 @@ func processTemplate(ctx context.Context, templatePath, outputDir, filename stri
 
 	templ, err = templ.Parse(string(content))
 	if err != nil {
-		return fmt.Errorf("could not parse template: %w", err)
+		return nil, fmt.Errorf("could not parse template: %w", err)
 	}
 
 	var rendered bytes.Buffer
-	if err := templ.Execute(&rendered, config); err != nil {
-		return fmt.Errorf("could not execute template: %w", err)
+	if err := templ.Execute(&rendered, data); err != nil {
+		return nil, fmt.Errorf("could not execute template: %w", err)
 	}
 
 	if strict {
-		var doc any
-		if err := yaml.Unmarshal(rendered.Bytes(), &doc); err != nil {
-			return fmt.Errorf("rendered output is not valid YAML: %w", err)
+		docs, err := decodeYAMLDocuments(rendered.Bytes())
+		if err != nil {
+			return nil, fmt.Errorf("rendered output is not valid YAML: %w", err)
+		}
+		for _, doc := range docs {
+			if err := checkNamespace(doc, namespace); err != nil {
+				return nil, fmt.Errorf("%w; use {{ .namespace }} so it follows --namespace", err)
+			}
 		}
 	}
 
-	if dryRun {
-		logger.Debug("template validated successfully", "file", filename)
-		return nil
-	}
-
-	outputPath := filepath.Join(outputDir, filename)
-	if err := os.WriteFile(outputPath, rendered.Bytes(), utils.FilePermission); err != nil {
-		return fmt.Errorf("could not write output file: %w", err)
-	}
-
-	return nil
+	return rendered.Bytes(), nil
 }
 
 func init() {
@@ -449,5 +544,5 @@ func init() {
 	generateCmd.Flags().StringP("format", "f", "", "Config file format (json, yaml, yml). If not specified, auto-detects from available files.")
 	generateCmd.Flags().StringP("config", "c", "", "Custom path to config file (overrides default config file detection)")
 	generateCmd.Flags().Bool("dry-run", false, "Validate generation without writing files")
-	generateCmd.Flags().Bool("strict", true, "Fail on config keys missing from the config file and on output that is not valid YAML")
+	generateCmd.Flags().Bool("strict", true, "Fail on config keys missing from the config file, on output that is not valid YAML, and on resources set to another namespace")
 }

@@ -18,6 +18,11 @@ Maniplacer helps you manage Kubernetes manifests efficiently by:
 - **In progress**: `deployed` is registered but currently a placeholder
 - **Planned**: Config-file naming convention for automatic namespace apply
 
+### Known Limitations
+
+- **Target cluster**: `apply` uses the current kubeconfig context without confirming it and has no dry-run, so check `kubectl config current-context` first.
+- **Test coverage**: `apply` is tested against a fake Kubernetes client, not a real cluster.
+
 ## Features
 
 - **Project Management**: Initialize projects and create repositories with `init` and `new`
@@ -26,7 +31,7 @@ Maniplacer helps you manage Kubernetes manifests efficiently by:
 - **Cluster Apply**: Apply the latest generated manifests to a Kubernetes cluster
 - **Multi-format Support**: Works with JSON and YAML configuration files
 - **Built-in Documentation**: Local documentation server with examples
-- **Timestamped Outputs**: Each generation writes to a timestamped folder
+- **Timestamped Outputs**: Each successful generation publishes a new timestamped folder; a failed run leaves the previous one as the latest
 - **Cleanup Tools**: Prune manifests and remove templates easily
 - **Self-updating**: Update to latest version from GitHub releases
 - **Input Validation**: Repository, namespace, component, and rendered YAML validation
@@ -148,7 +153,7 @@ maniplacer generate --dry-run -n production -r myapp
 ### 6. Apply Latest Generated Manifests
 
 ```bash
-# Apply latest generated manifests to the cluster configured by ~/.kube/config
+# Apply latest generated manifests to the current context of KUBECONFIG or ~/.kube/config
 maniplacer apply myapp -n production
 ```
 
@@ -176,7 +181,7 @@ my-k8s-project/
 │   │       └── configmap.yaml
 │   └── manifests/           # Generated outputs
 │       └── production/      # Namespace-specific manifests
-│           └── 2024-01-15_14-30-45/  # Timestamped generation
+│           └── 2024-01-15_14-30-45.123456/  # Timestamped generation
 │               ├── deployment.yaml
 │               ├── service.yaml
 │               └── configmap.yaml
@@ -237,6 +242,16 @@ During initialization:
 - Creates project root and marks it as a valid Maniplacer project
 - Optionally creates a repository with templates/, manifests/, and config.json
 
+`init` refuses a directory that is already a Maniplacer project or a repository
+that already exists, so it never overwrites your edits. Prompt answers can be
+piped in for scripts, one per line:
+
+```bash
+printf 'y\nmyapp\n' | maniplacer init my-k8s-project
+```
+
+A prompt that receives no answer takes its default (no).
+
 ### `maniplacer new`
 Create a new repository within an existing Maniplacer project.
 
@@ -291,17 +306,30 @@ maniplacer generate --strict=false -r myrepo
 # -r, --repo        Repository name (required)
 # -c, --config      Custom path to config file (overrides default config file detection)
 # --dry-run         Validate generation without writing files
-# --strict          Fail on missing config keys and invalid YAML output (default: true)
+# --strict          Fail on missing config keys, invalid YAML output, and resources set to another namespace (default: true)
 ```
 
+**Namespace.** The namespace you generate for is the namespace of the rendered
+resources: templates see it as `{{ .namespace }}`, so `generate -n staging`
+renders `namespace: "staging"` and `apply -n staging` deploys there. An explicit
+`--namespace` overrides the config's `namespace` value. Without the flag, a config
+that names a different namespace than the default is an error, rather than
+rendering resources that `apply` would send somewhere unexpected.
+
+**Versions.** Every template is rendered and validated before anything is
+written. The manifests are then published together as one new version folder,
+so a failed run leaves the previous version as the latest, and two quick runs
+never share a folder.
+
 By default generation is **strict**: a template that references a key missing from
-the config file is an error, and rendered output must parse as valid YAML. This
-prevents the literal string `<no value>` from being written into a manifest and
-later applied to a cluster. Pass `--strict=false` for the previous lenient
-behaviour.
+the config file is an error, every rendered YAML document must parse, and no
+resource may set a namespace other than the one being generated. This prevents the
+literal string `<no value>` from being written into a manifest and later applied to
+a cluster. Pass `--strict=false` for the previous lenient behaviour; `apply` still
+checks namespaces.
 
 ### `maniplacer apply`
-Apply the latest generated manifest version for a repository to the Kubernetes cluster configured by `~/.kube/config`.
+Apply the latest generated manifest version for a repository to the current context of `KUBECONFIG`, falling back to `~/.kube/config`.
 
 ```bash
 # Apply latest generated manifests in the default namespace
@@ -315,6 +343,12 @@ maniplacer apply myrepo -n production
 ```
 
 The command reads from `<repo>/manifests/<namespace>/<latest-timestamp>/`, prompts before creating a missing namespace, and uses server-side apply with field manager `maniplacer`.
+
+Every YAML document in every manifest is applied. Before anything is sent, `apply`
+checks that each document is a Kubernetes object, that none sets a namespace other
+than `--namespace`, and that the cluster knows every kind. Any problem stops the run
+before a resource changes. Namespaced resources go to `--namespace`; cluster-scoped
+resources are applied without one.
 
 ### `maniplacer list`
 Display generated manifest versions in a specific namespace and repository.
@@ -723,6 +757,14 @@ maniplacer/
 **"Template directory not found"**
 - Add templates using `maniplacer add` before generating
 - Verify the namespace and repository names are correct
+
+**"The config sets namespace 'production', but --namespace defaults to 'default'"**
+- Pass `--namespace production` to generate for the namespace in the config
+- Or pass `--namespace` explicitly to override the config's value
+
+**"Nothing was applied: ... sets namespace "default", but the target namespace is "staging""**
+- The latest version was rendered for another namespace, often by an earlier release
+- Regenerate with `maniplacer generate -n staging -r <repo>`, then apply again
 
 **"Invalid repository name"**
 - Repository names must follow Kubernetes naming conventions

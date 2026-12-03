@@ -1,13 +1,37 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
 	"github.com/dantedelordran/maniplacer/internal/utils"
 	"github.com/spf13/cobra"
 )
+
+// createRepository scaffolds a repository at path: the directory itself,
+// templates/, manifests/ and a starter JSON config. It refuses to reuse an
+// existing directory, so running init or new again can't overwrite user edits.
+func createRepository(path string) error {
+	name := filepath.Base(path)
+
+	if err := os.Mkdir(path, utils.DirPermission); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("repository '%s' already exists", name)
+		}
+		return fmt.Errorf("could not create %s repo: %w", name, err)
+	}
+
+	for _, dir := range []string{"templates", "manifests"} {
+		if err := os.Mkdir(filepath.Join(path, dir), utils.DirPermission); err != nil {
+			return fmt.Errorf("could not create %s repo: %w", name, err)
+		}
+	}
+
+	return utils.CreateConfigFile(path, utils.FormatJSON)
+}
 
 // target identifies the repository and namespace a command operates on,
 // rooted at the current Maniplacer project directory.

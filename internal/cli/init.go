@@ -1,8 +1,9 @@
 package cli
 
 import (
-	"bufio"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,7 +59,7 @@ After initialization, you can:
 			confirm := utils.ConfirmMessage("No name given for project, do you want to use current dir?")
 			if !confirm {
 				fmt.Println("No project will be created")
-				os.Exit(0)
+				return nil
 			}
 			logger.Info("creating project in current directory")
 		} else {
@@ -76,6 +77,9 @@ After initialization, you can:
 		}
 
 		if err := utils.CreateManiplacerProject(path); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				return fmt.Errorf("'%s' is already a Maniplacer project", path)
+			}
 			return fmt.Errorf("error creating Maniplacer project: %w", err)
 		}
 
@@ -83,22 +87,18 @@ After initialization, you can:
 
 		confirm := utils.ConfirmMessage("Would you like to init a new repo inside your project? (You can create one later with maniplacer new <name>)")
 		if confirm {
-			repoName := getRepoName()
+			repoName, err := utils.Prompt("What would be the name of your repo?: ")
+			if err != nil {
+				return fmt.Errorf("could not read repository name: %w", err)
+			}
+			repoName = strings.ToLower(repoName)
 
 			// Validate repo name
 			if err := utils.ValidateRepoName(repoName); err != nil {
 				return fmt.Errorf("invalid repository name: %w", err)
 			}
 
-			dirs := []string{"", "templates", "manifests"}
-
-			for _, dir := range dirs {
-				if err := os.MkdirAll(filepath.Join(path, repoName, dir), utils.DirPermission); err != nil {
-					return fmt.Errorf("failed to create directory: %w", err)
-				}
-			}
-
-			if err := utils.CreateConfigFile(filepath.Join(path, repoName), utils.FormatJSON); err != nil {
+			if err := createRepository(filepath.Join(path, repoName)); err != nil {
 				return err
 			}
 
@@ -115,16 +115,4 @@ After initialization, you can:
 
 func init() {
 	rootCmd.AddCommand(initCmd)
-}
-
-func getRepoName() string {
-	fmt.Printf("What would be the name of your repo?: ")
-	reader := bufio.NewReader(os.Stdin)
-	input, err := reader.ReadString('\n')
-	if err != nil {
-		fmt.Printf("Could not read input due to: %s\n", err)
-		os.Exit(1)
-	}
-	input = strings.TrimSpace(strings.ToLower(input))
-	return input
 }

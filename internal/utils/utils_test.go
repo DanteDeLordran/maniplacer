@@ -2,9 +2,13 @@ package utils
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -237,5 +241,74 @@ func TestCreateConfigFile(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPromptsShareInput(t *testing.T) {
+	// Answers piped in together must reach successive prompts rather than being
+	// buffered away by the first one.
+	restore := SetInput(strings.NewReader("y\napi\nyes"))
+	defer restore()
+
+	if !ConfirmMessage("first?") {
+		t.Error("ConfirmMessage() = false, want true for the first answer")
+	}
+	if got, err := Prompt("name? "); err != nil || got != "api" {
+		t.Errorf("Prompt() = %q, %v; want %q", got, err, "api")
+	}
+	if !ConfirmMessage("last line without a newline?") {
+		t.Error("ConfirmMessage() = false, want true for a final answer without a newline")
+	}
+	if _, err := Prompt("more? "); !errors.Is(err, io.EOF) {
+		t.Errorf("Prompt() error = %v, want io.EOF once input is exhausted", err)
+	}
+	if ConfirmMessage("anything else?") {
+		t.Error("ConfirmMessage() = true, want the default (no) once input is exhausted")
+	}
+}
+
+func TestConfirmMessageAnswers(t *testing.T) {
+	tests := map[string]bool{"y\n": true, "YES\n": true, " y \n": true, "n\n": false, "\n": false, "maybe\n": false}
+
+	for answer, want := range tests {
+		restore := SetInput(strings.NewReader(answer))
+		if got := ConfirmMessage("continue?"); got != want {
+			t.Errorf("ConfirmMessage() with %q = %v, want %v", answer, got, want)
+		}
+		restore()
+	}
+}
+
+func TestCreateManiplacerProjectKeepsExistingMarker(t *testing.T) {
+	tmpDir := t.TempDir()
+	markerPath := filepath.Join(tmpDir, ManiplacerMarker)
+	if err := os.WriteFile(markerPath, []byte(`{"author":"Real Author"}`), FilePermission); err != nil {
+		t.Fatalf("could not write marker: %v", err)
+	}
+
+	if err := CreateManiplacerProject(tmpDir); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("CreateManiplacerProject() error = %v, want fs.ErrExist", err)
+	}
+
+	data, err := os.ReadFile(markerPath)
+	if err != nil || string(data) != `{"author":"Real Author"}` {
+		t.Errorf("marker = %q, %v; want it unchanged", data, err)
+	}
+}
+
+func TestCreateConfigFileKeepsExistingConfig(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "config.json")
+	if err := os.WriteFile(configPath, []byte(`{"name":"custom-app"}`), FilePermission); err != nil {
+		t.Fatalf("could not write config: %v", err)
+	}
+
+	if err := CreateConfigFile(tmpDir, FormatJSON); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("CreateConfigFile() error = %v, want fs.ErrExist", err)
+	}
+
+	data, err := os.ReadFile(configPath)
+	if err != nil || string(data) != `{"name":"custom-app"}` {
+		t.Errorf("config = %q, %v; want it unchanged", data, err)
 	}
 }
