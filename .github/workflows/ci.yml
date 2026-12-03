@@ -1,9 +1,9 @@
 name: CI
 
+# CI runs only for releases: release.yml calls this workflow when a version tag
+# is pushed, and publishes the release only if every job here passes.
 on:
-  push:
-    branches: [main, develop]
-  pull_request:
+  workflow_call:
 
 permissions:
   contents: read
