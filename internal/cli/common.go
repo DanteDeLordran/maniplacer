@@ -59,6 +59,19 @@ func (t target) ManifestsDir() string {
 // resolveTarget validates that the current directory is a Maniplacer project and
 // resolves the --repo and --namespace flags shared by every repo-scoped command.
 func resolveTarget(cmd *cobra.Command) (target, error) {
+	repo, err := cmd.Flags().GetString("repo")
+	if err != nil {
+		return target{}, fmt.Errorf("could not get repo flag: %w", err)
+	}
+
+	if repo == "" {
+		return target{}, fmt.Errorf("repository name is required (use --repo flag)")
+	}
+
+	return resolveRepoTarget(cmd, repo)
+}
+
+func resolveRepoTarget(cmd *cobra.Command, repo string) (target, error) {
 	logger := utils.LoggerFromContext(cmd.Context())
 
 	if !utils.IsValidProject() {
@@ -73,15 +86,6 @@ func resolveTarget(cmd *cobra.Command) (target, error) {
 
 	if err := utils.ValidateNamespace(namespace); err != nil {
 		return target{}, fmt.Errorf("invalid namespace: %w", err)
-	}
-
-	repo, err := cmd.Flags().GetString("repo")
-	if err != nil {
-		return target{}, fmt.Errorf("could not get repo flag: %w", err)
-	}
-
-	if repo == "" {
-		return target{}, fmt.Errorf("repository name is required (use --repo flag)")
 	}
 
 	if err := utils.ValidateRepoName(repo); err != nil {

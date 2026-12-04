@@ -97,47 +97,6 @@ func TestRenderTemplateAllowsTargetOrMissingNamespace(t *testing.T) {
 	}
 }
 
-func TestTemplateData(t *testing.T) {
-	tests := []struct {
-		name     string
-		config   map[string]any
-		explicit bool
-		want     string
-		wantErr  string
-	}{
-		{"explicit flag overrides config", map[string]any{"namespace": "default"}, true, "staging", ""},
-		{"matching config", map[string]any{"namespace": "staging"}, false, "staging", ""},
-		{"config without namespace", map[string]any{"name": "web"}, false, "staging", ""},
-		{"empty config namespace", map[string]any{"namespace": ""}, false, "staging", ""},
-		{"conflicting config", map[string]any{"namespace": "production"}, false, "", "--namespace production"},
-		{"non-string namespace", map[string]any{"namespace": 3}, false, "", "must be a string"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			original, hadNamespace := tt.config["namespace"]
-
-			data, err := templateData(tt.config, "staging", tt.explicit)
-			if tt.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-					t.Fatalf("templateData() error = %v, want it to contain %q", err, tt.wantErr)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("templateData() error = %v", err)
-			}
-
-			if data["namespace"] != tt.want {
-				t.Errorf("templateData() namespace = %v, want %q", data["namespace"], tt.want)
-			}
-			if got, ok := tt.config["namespace"]; ok != hadNamespace || got != original {
-				t.Errorf("templateData() changed the config's namespace to %v", got)
-			}
-		})
-	}
-}
-
 const (
 	serviceTemplate   = "apiVersion: v1\nkind: Service\nmetadata:\n  name: {{ .name }}\n  namespace: {{ .namespace }}\n"
 	configMapTemplate = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .name }}-config\n"

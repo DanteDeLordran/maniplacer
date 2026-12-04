@@ -16,7 +16,6 @@ Maniplacer helps you manage Kubernetes manifests efficiently by:
 - **Runtime and tooling**: Go `1.25`, Cobra CLI, Kubernetes `client-go`
 - **Implemented commands**: `init`, `new`, `add`, `remove`, `generate`, `list`, `prune`, `docs`, `update`, `version`, `completion`, and `apply`
 - **In progress**: `deployed` is registered but currently a placeholder
-- **Planned**: Config-file naming convention for automatic namespace apply
 
 ### Known Limitations
 
@@ -301,7 +300,7 @@ maniplacer generate --dry-run -r myrepo
 maniplacer generate --strict=false -r myrepo
 
 # Available options:
-# -n, --namespace   Template namespace (default: "default")
+# -n, --namespace   Override the namespace inferred from the config
 # -f, --format      Config format: json, yaml, yml (auto-detected if not specified)
 # -r, --repo        Repository name (required)
 # -c, --config      Custom path to config file (overrides default config file detection)
@@ -309,12 +308,10 @@ maniplacer generate --strict=false -r myrepo
 # --strict          Fail on missing config keys, invalid YAML output, and resources set to another namespace (default: true)
 ```
 
-**Namespace.** The namespace you generate for is the namespace of the rendered
-resources: templates see it as `{{ .namespace }}`, so `generate -n staging`
-renders `namespace: "staging"` and `apply -n staging` deploys there. An explicit
-`--namespace` overrides the config's `namespace` value. Without the flag, a config
-that names a different namespace than the default is an error, rather than
-rendering resources that `apply` would send somewhere unexpected.
+**Namespace.** Templates receive the resolved namespace as `{{ .namespace }}`.
+For example, `-c config.production.yaml` selects `templates/production/` and
+publishes under `manifests/production/`. See [Config selection and namespace](#config-selection-and-namespace)
+for precedence and migration examples.
 
 **Versions.** Every template is rendered and validated before anything is
 written. The manifests are then published together as one new version folder,
@@ -332,22 +329,23 @@ checks namespaces.
 Apply the latest generated manifest version for a repository to the current context of `KUBECONFIG`, falling back to `~/.kube/config`.
 
 ```bash
-# Apply latest generated manifests in the default namespace
+# Apply the latest version for the inferred namespace
 maniplacer apply myrepo
 
 # Apply latest generated manifests in a specific namespace
 maniplacer apply myrepo -n production
 
 # Available options:
-# -n, --namespace   Namespace to apply resources (default: "default")
+# -n, --namespace   Override the namespace inferred from the config
+# -c, --config      Use this file to select the generated namespace
 ```
 
 The command reads from `<repo>/manifests/<namespace>/<latest-timestamp>/`, prompts before creating a missing namespace, and uses server-side apply with field manager `maniplacer`.
 
 Every YAML document in every manifest is applied. Before anything is sent, `apply`
 checks that each document is a Kubernetes object, that none sets a namespace other
-than `--namespace`, and that the cluster knows every kind. Any problem stops the run
-before a resource changes. Namespaced resources go to `--namespace`; cluster-scoped
+than the resolved namespace, and that the cluster knows every kind. Any problem stops the run
+before a resource changes. Namespaced resources go to the resolved namespace. Cluster-scoped
 resources are applied without one.
 
 ### `maniplacer list`
@@ -483,26 +481,40 @@ servicePort: 80
 configValue: production
 ```
 
-## Smart Configuration Detection
+## Config selection and namespace
 
-Maniplacer intelligently handles configuration files:
+`generate` and `apply` use the same rules to choose one config in the repository.
 
-### Multiple Config Files
-When multiple config files exist, Maniplacer prompts you to choose:
+1. `--config` (`-c`) selects an exact file. Relative paths start at the repository directory. Absolute paths and custom filenames also work.
+2. With an explicit `--namespace` (`-n`), look for `config.<namespace>.json`, `.yaml`, or `.yml` first. If none matches, use a generic `config.json`, `config.yaml`, or `config.yml`.
+3. Without either flag, use a generic config when present. If there are only environment configs, use the sole environment. When several environments exist, choose one with `-n` or `-c`.
+4. If several formats qualify for the selected environment or generic config, choose a file at the prompt. On `generate`, `--format` (`-f`) prefers that extension when available. With `-c`, it selects the parser. Use `-c` on both commands to pin the file in scripts.
+
+The namespace comes from the first available source in this order.
+
+1. An explicit `-n`, including `-n default`.
+2. The namespace in a `config.<namespace>.<extension>` filename.
+3. The config's top-level `namespace` field.
+4. `default`.
+
+When the filename and field disagree, align them or pass `-n` to override both.
+The resolved namespace selects the template directory, the rendered `{{ .namespace }}`,
+the generated version directory, and the apply target.
+
 ```bash
-Multiple configuration files found:
-  1) config.json
-  2) config.yaml
+maniplacer generate -r myapp -c config.production.yaml
+maniplacer apply myapp -c config.production.yaml
 
-Please choose which config file to use (1-2): 1
-Selected: config.json
+# Render the production config with staging templates and apply the staging version
+maniplacer generate -r myapp -c config.production.yaml -n staging
+maniplacer apply myapp -c config.production.yaml -n staging
 ```
 
-### Config File Priority
-- **Custom path** (`-c` flag): Highest priority
-- **Format preference** (`-f` flag): Uses preferred format if available
-- **Auto-detection**: Finds and uses available config files
-- **Interactive selection**: Prompts when multiple files exist
+**Migrating existing projects.** Keep your generic config and timestamped manifests.
+If your generic config contains `namespace: production`, commands without `-n` now
+target `production`. Pass `-n default` to target existing default history explicitly.
+If the config is unavailable, `apply myapp -n production` can still use the generated
+production history. Apply checks each manifest's namespace before contacting the cluster.
 
 ## Advanced Usage
 
@@ -737,9 +749,9 @@ maniplacer/
 - Add templates using `maniplacer add` before generating
 - Verify the namespace and repository names are correct
 
-**"The config sets namespace 'production', but --namespace defaults to 'default'"**
-- Pass `--namespace production` to generate for the namespace in the config
-- Or pass `--namespace` explicitly to override the config's value
+**"Filename namespace conflicts with config namespace"**
+
+- Align the environment in the filename with the config's `namespace` field, or pass `-n` to explicitly select the target.
 
 **"Nothing was applied: ... sets namespace "default", but the target namespace is "staging""**
 - The latest version was rendered for another namespace, often by an earlier release
