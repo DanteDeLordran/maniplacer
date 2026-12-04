@@ -59,6 +59,10 @@
 maniplacer apply myapp -c config.production.yaml</code></pre>
       <p>These commands use <code>templates/production/</code> and <code>manifests/production/</code>. Adding <code>-n staging</code> to both selects the staging directories while using the same config values.</p>
       <p><strong>Existing projects.</strong> Generic configs and timestamped versions remain supported. A generic config with <code>namespace: production</code> now selects production when you omit <code>-n</code>. Use <code>-n default</code> to target default history explicitly. Apply can read existing manifests when no applicable config is available.</p>
+      <h3>Find pods after apply</h3>
+      <p>Apply labels each resource with <code>app.kubernetes.io/managed-by=maniplacer</code> and <code>maniplacer.io/repository=&lt;repo&gt;</code>. Deployments, StatefulSets, DaemonSets, Jobs, and CronJobs pass these labels to newly created pods. The labels also identify Pods applied directly.</p>
+      <pre><code>kubectl get pods -n production -l 'app.kubernetes.io/managed-by=maniplacer,maniplacer.io/repository=myapp'</code></pre>
+      <p>Reapply older workloads. Their pods appear in the query as the controller replaces them or creates new ones. Use a new Job name for the next execution when an existing Job has an immutable pod template.</p>
     </section>
     <section id="example" aria-labelledby="example-title">
       <h2 id="example-title">Config to template to output</h2>

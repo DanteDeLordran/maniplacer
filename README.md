@@ -20,7 +20,7 @@ Maniplacer helps you manage Kubernetes manifests efficiently by:
 ### Known Limitations
 
 - **Target cluster**: `apply` uses the current kubeconfig context without confirming it and has no dry-run, so check `kubectl config current-context` first.
-- **Test coverage**: `apply` is tested against a fake Kubernetes client, not a real cluster.
+- **Automated cluster coverage**: The Go suite uses fake Kubernetes clients. Cluster integration in CI is planned.
 
 ## Features
 
@@ -347,6 +347,23 @@ checks that each document is a Kubernetes object, that none sets a namespace oth
 than the resolved namespace, and that the cluster knows every kind. Any problem stops the run
 before a resource changes. Namespaced resources go to the resolved namespace. Cluster-scoped
 resources are applied without one.
+
+#### Find pods by repository
+
+At apply time, Maniplacer sets `app.kubernetes.io/managed-by=maniplacer` and
+`maniplacer.io/repository=<repo>` on every manifest resource. For Deployments,
+StatefulSets, DaemonSets, Jobs, and CronJobs, it also sets those labels on the
+pod template. This works with bundled and custom manifests. Your existing
+application labels and selectors continue to identify the workload.
+
+```bash
+kubectl get pods -n production -l 'app.kubernetes.io/managed-by=maniplacer,maniplacer.io/repository=myapp'
+```
+
+Reapply existing workloads to add the labels. Controller-created pods appear in
+this query as their workload rolls out or creates new pods. For a Job whose pod
+template is already immutable, use a new Job name for its next execution.
+Updating a CronJob labels pods from subsequent Jobs.
 
 ### `maniplacer list`
 Display generated manifest versions in a specific namespace and repository.
