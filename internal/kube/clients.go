@@ -66,7 +66,7 @@ func (c Clients) EnsureNamespace(ctx context.Context, namespace string, confirm 
 func (c Clients) ListManagedPods(ctx context.Context, namespace, repo string) (*corev1.PodList, error) {
 	match := labels.Set{managedByLabel: manager}
 	if repo != "" {
-		match[repositoryLabel] = repo
+		match[RepositoryLabel] = repo
 	}
 	selector, err := match.AsValidatedSelector()
 	if err != nil {

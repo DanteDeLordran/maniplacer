@@ -9,9 +9,11 @@ import (
 )
 
 const (
-	managedByLabel  = "app.kubernetes.io/managed-by"
-	repositoryLabel = "maniplacer.io/repository"
-	manager         = "maniplacer"
+	managedByLabel = "app.kubernetes.io/managed-by"
+	manager        = "maniplacer"
+
+	// RepositoryLabel names the Maniplacer repository that applied a resource or created a pod.
+	RepositoryLabel = "maniplacer.io/repository"
 )
 
 // SetOwnership labels the applied object and the pod template of built-in workload
@@ -46,6 +48,6 @@ func labelAt(object map[string]any, repo string, path ...string) error {
 		object = child
 	}
 	object[managedByLabel] = manager
-	object[repositoryLabel] = repo
+	object[RepositoryLabel] = repo
 	return nil
 }

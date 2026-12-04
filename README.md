@@ -14,12 +14,11 @@ Maniplacer helps you manage Kubernetes manifests efficiently by:
 
 - **Latest release**: see [GitHub Releases](https://github.com/DanteDeLordran/maniplacer/releases); the version comes from the release tag
 - **Runtime and tooling**: Go `1.25`, Cobra CLI, Kubernetes `client-go`
-- **Implemented commands**: `init`, `new`, `add`, `remove`, `generate`, `list`, `prune`, `docs`, `update`, `version`, `completion`, and `apply`
-- **In progress**: `deployed` is registered but currently a placeholder
+- **Implemented commands**: `init`, `new`, `add`, `remove`, `generate`, `list`, `prune`, `docs`, `update`, `version`, `completion`, `apply`, and `deployed`
 
 ### Known Limitations
 
-- **Target cluster**: `apply` uses the current kubeconfig context without confirming it and has no dry-run, so check `kubectl config current-context` first.
+- **Target cluster**: `apply` and `deployed` use the current kubeconfig context. `apply` does not confirm it and has no dry-run, so check `kubectl config current-context` first.
 - **Automated cluster coverage**: The Go suite uses fake Kubernetes clients. Cluster integration in CI is planned.
 
 ## Features
@@ -28,6 +27,7 @@ Maniplacer helps you manage Kubernetes manifests efficiently by:
 - **Template Management**: Add and remove component templates
 - **Smart Generation**: Generate manifests with intelligent config detection
 - **Cluster Apply**: Apply the latest generated manifests to a Kubernetes cluster
+- **Deployed Pods**: List the pods of applied workloads by repository and namespace
 - **Multi-format Support**: Works with JSON and YAML configuration files
 - **Built-in Documentation**: Local documentation server with examples
 - **Timestamped Outputs**: Each successful generation publishes a new timestamped folder; a failed run leaves the previous one as the latest
@@ -154,6 +154,9 @@ maniplacer generate --dry-run -n production -r myapp
 ```bash
 # Apply latest generated manifests to the current context of KUBECONFIG or ~/.kube/config
 maniplacer apply myapp -n production
+
+# List the pods created from the applied workloads
+maniplacer deployed -r myapp -n production
 ```
 
 ### 7. List Generated Manifests
@@ -357,6 +360,9 @@ pod template. This works with bundled and custom manifests. Your existing
 application labels and selectors continue to identify the workload.
 
 ```bash
+maniplacer deployed -r myapp -n production
+
+# Equivalent kubectl query
 kubectl get pods -n production -l 'app.kubernetes.io/managed-by=maniplacer,maniplacer.io/repository=myapp'
 ```
 
@@ -364,6 +370,44 @@ Reapply existing workloads to add the labels. Controller-created pods appear in
 this query as their workload rolls out or creates new pods. For a Job whose pod
 template is already immutable, use a new Job name for its next execution.
 Updating a CronJob labels pods from subsequent Jobs.
+
+### `maniplacer deployed`
+List the pods of workloads applied with Maniplacer, from the current context of `KUBECONFIG`, falling back to `~/.kube/config`.
+
+```bash
+# Pods of one repository in a namespace
+maniplacer deployed -r myapp -n production
+
+# Pods of every Maniplacer repository in every namespace
+maniplacer deployed --all-namespaces
+
+# Machine-readable output
+maniplacer deployed -r myapp -o json
+
+# Available options:
+# -r, --repo             Only list pods of this repository (default: every repository)
+# -n, --namespace        Namespace to list pods from (default: "default")
+# -A, --all-namespaces   List pods from every namespace; cannot be combined with -n
+# -o, --output           Output format: table (default) or json
+```
+
+```text
+NAMESPACE    REPOSITORY   NAME                   READY   PHASE     RESTARTS   AGE
+production   myapp        myapp-7c845f9-x2abc    1/1     Running   0          12m
+```
+
+Pods are selected by the Kubernetes API with `app.kubernetes.io/managed-by=maniplacer`,
+plus `maniplacer.io/repository=<repo>` when `-r` is given, so unrelated pods never
+appear. Rows are sorted by namespace and name. `READY` counts ready containers,
+`RESTARTS` includes init containers, and `PHASE` is the pod phase.
+
+With `-o json`, standard output holds only a `{"pods": [...]}` document. Each pod has
+`namespace`, `name`, `repository`, `phase`, `readyContainers`, `containers`,
+`restarts`, and `createdAt` (RFC 3339). When nothing matches, the table output prints
+a hint to standard error and JSON output prints an empty list.
+
+Only pods that carry the ownership labels are listed. Reapply workloads that were
+applied before Maniplacer added those labels; see [Find pods by repository](#find-pods-by-repository).
 
 ### `maniplacer list`
 Display generated manifest versions in a specific namespace and repository.
@@ -468,9 +512,6 @@ maniplacer completion fish > ~/.config/fish/completions/maniplacer.fish
 # PowerShell
 maniplacer completion powershell > $PROFILE
 ```
-
-### `maniplacer deployed`
-Registered as a future status command. The current implementation is a placeholder and does not list pods yet.
 
 ## Configuration Formats
 
