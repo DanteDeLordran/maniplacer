@@ -131,23 +131,21 @@ maniplacer apply myapp -c config.production.yaml -n staging
 
 ## 3. Shared Kubernetes clients and ownership labels
 
-**Problem:** Kubernetes clients are package-level globals in `apply.go`, and applied
-workloads have no consistent labels that `deployed` can use to identify their pods.
+**Status:** Complete. `internal/kube` provides typed and dynamic clients, namespace
+creation, ownership labeling, and a pod query filtered by the ownership labels.
+`apply` labels the resource and supported pod templates before server-side apply.
 
-**Starting points:** `internal/cli/apply.go` (`initKubeClients`, `createResources`,
-and `ensureNamespace`), `internal/templates/files/deployment.tmpl`.
-
-- [ ] Extract client construction and shared Kubernetes operations into a small package such as `internal/kube`.
-- [ ] Inject `kubernetes.Interface` and `dynamic.Interface` instead of relying on concrete global clients.
-- [ ] Pass repository identity into the apply/labeling step.
-- [ ] Add ownership labels before server-side apply, covering custom manifests as well as bundled templates:
+- [x] Extract client construction and shared Kubernetes operations into a small package such as `internal/kube`.
+- [x] Inject `kubernetes.Interface` and `dynamic.Interface` instead of relying on concrete global clients.
+- [x] Pass repository identity into the apply/labeling step.
+- [x] Add ownership labels before server-side apply, covering custom manifests as well as bundled templates:
 
   ```yaml
   app.kubernetes.io/managed-by: maniplacer
   maniplacer.io/repository: myapp
   ```
 
-- [ ] Add labels to resource metadata and the pod-template paths below:
+- [x] Add labels to resource metadata and the pod-template paths below:
 
   | Resource | Pod label location |
   | --- | --- |
@@ -155,14 +153,14 @@ and `ensureNamespace`), `internal/templates/files/deployment.tmpl`.
   | CronJob | `spec.jobTemplate.spec.template.metadata.labels` |
   | Pod | `metadata.labels` |
 
-- [ ] Preserve unrelated existing labels and leave workload selectors unchanged.
-- [ ] Document that previously applied workloads need reapplying to receive ownership labels; existing pods become discoverable when their workload replaces them with labeled pods.
+- [x] Preserve unrelated existing labels and leave workload selectors unchanged.
+- [x] Document that previously applied workloads need reapplying to receive ownership labels; existing pods become discoverable when their workload replaces them with labeled pods.
 
 **Acceptance criteria**
 
-- [ ] Pods created by supported workloads inherit the ownership labels.
-- [ ] Tests cover all supported pod-template paths and preservation of existing labels/selectors.
-- [ ] Apply and pod-listing code can use injected fake clients in unit tests.
+- [x] Pods created by supported workloads inherit the ownership labels.
+- [x] Tests cover all supported pod-template paths and preservation of existing labels/selectors.
+- [x] Apply and pod-listing code can use injected fake clients in unit tests.
 
 ## 4. Implement `deployed`
 
@@ -254,4 +252,4 @@ go vet ./...
 - Keep feature checkboxes unchecked until their acceptance criteria are met.
 - Update command help, `README.md`, and `internal/cli/docs.html` alongside user-facing changes.
 - Preserve existing generic configs and timestamped manifest history when introducing new conventions.
-- Start the next session with **milestone 3**. Extract shared Kubernetes clients and add ownership labels to applied resources and pod templates. Confirm that labels propagate to pods and that unrelated labels and workload selectors are preserved.
+- Start the next session with **milestone 4**. Implement the `deployed` command using `kube.Clients.ListManagedPods` and add command-level tests for filtering, output, and errors.

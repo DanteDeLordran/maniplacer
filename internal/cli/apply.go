@@ -8,23 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/dantedelordran/maniplacer/internal/kube"
 	"github.com/dantedelordran/maniplacer/internal/utils"
 	"github.com/spf13/cobra"
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/restmapper"
-	"k8s.io/client-go/tools/clientcmd"
-)
-
-var (
-	k8sClient     *kubernetes.Clientset
-	dynamicClient dynamic.Interface
 )
 
 func newApplyCmd() *cobra.Command {
@@ -42,7 +34,11 @@ config, apply can still use existing manifests with -n or the default namespace.
 
 Every YAML document is checked against the resolved namespace before contacting the
 cluster. Apply checks that the cluster knows every kind and offers to create a missing
-namespace before applying resources. Cluster-scoped resources are applied without a namespace.`,
+namespace before applying resources. Cluster-scoped resources are applied without a namespace.
+
+Apply adds app.kubernetes.io/managed-by=maniplacer and maniplacer.io/repository=<repository>
+to each resource and to the pod templates of Deployments, StatefulSets, DaemonSets, Jobs
+and CronJobs. Reapply older workloads to label newly created pods.`,
 		Example: `  maniplacer apply myapp -c config.production.yaml
   maniplacer apply myapp -n staging`,
 		Args: cobra.ExactArgs(1),
@@ -74,46 +70,24 @@ func runApply(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("nothing was applied: %w", err)
 	}
 
-	if err := initKubeClients(); err != nil {
+	clients, err := kube.NewClients()
+	if err != nil {
 		return fmt.Errorf("error initializing Kubernetes client: %w", err)
 	}
 
 	fmt.Printf("Applying %s\n", versionDir)
 
 	a := applier{
-		mapper:          restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(k8sClient.Discovery())),
-		client:          dynamicClient,
-		ensureNamespace: ensureNamespace,
-		out:             cmd.OutOrStdout(),
+		mapper:  restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(clients.Typed.Discovery())),
+		clients: clients,
+		confirm: utils.ConfirmMessage,
+		out:     cmd.OutOrStdout(),
 	}
-	return a.apply(cmd.Context(), objects, target.Namespace)
+	return a.apply(cmd.Context(), objects, target.Namespace, target.Repo)
 }
 
 func init() {
 	rootCmd.AddCommand(newApplyCmd())
-}
-
-func initKubeClients() error {
-	// Matches kubectl: KUBECONFIG when set, otherwise ~/.kube/config
-	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
-		clientcmd.NewDefaultClientConfigLoadingRules(),
-		&clientcmd.ConfigOverrides{},
-	).ClientConfig()
-	if err != nil {
-		return fmt.Errorf("could not build kubeconfig: %w", err)
-	}
-
-	k8sClient, err = kubernetes.NewForConfig(config)
-	if err != nil {
-		return fmt.Errorf("could not create kubernetes client: %w", err)
-	}
-
-	dynamicClient, err = dynamic.NewForConfig(config)
-	if err != nil {
-		return fmt.Errorf("could not create dynamic client: %w", err)
-	}
-
-	return nil
 }
 
 // getLatestManifest returns the most recent manifest version directory.
@@ -215,16 +189,16 @@ func loadManifestObjects(dir, namespace string) ([]manifestObject, error) {
 
 // applier sends manifest objects to the cluster with server-side apply.
 type applier struct {
-	mapper          meta.RESTMapper
-	client          dynamic.Interface
-	ensureNamespace func(ctx context.Context, namespace string) error
-	out             io.Writer
+	mapper  meta.RESTMapper
+	clients kube.Clients
+	confirm func(string) bool
+	out     io.Writer
 }
 
 // apply resolves every object's resource before changing anything, so an
 // unknown kind or a declined namespace leaves the cluster untouched. Namespaced
 // objects go to namespace; cluster-scoped ones are applied without one.
-func (a applier) apply(ctx context.Context, objects []manifestObject, namespace string) error {
+func (a applier) apply(ctx context.Context, objects []manifestObject, namespace, repo string) error {
 	type step struct {
 		object   manifestObject
 		resource dynamic.ResourceInterface
@@ -242,13 +216,17 @@ func (a applier) apply(ctx context.Context, objects []manifestObject, namespace 
 			continue
 		}
 
+		if err := kube.SetOwnership(m.Object, repo); err != nil {
+			problems = append(problems, fmt.Sprintf("%s: %v", m, err))
+			continue
+		}
 		if mapping.Scope.Name() == meta.RESTScopeNameNamespace {
 			m.Object.SetNamespace(namespace)
-			steps = append(steps, step{object: m, resource: a.client.Resource(mapping.Resource).Namespace(namespace)})
+			steps = append(steps, step{object: m, resource: a.clients.Dynamic.Resource(mapping.Resource).Namespace(namespace)})
 			namespaced = true
 		} else {
 			m.Object.SetNamespace("")
-			steps = append(steps, step{object: m, resource: a.client.Resource(mapping.Resource)})
+			steps = append(steps, step{object: m, resource: a.clients.Dynamic.Resource(mapping.Resource)})
 		}
 	}
 
@@ -257,7 +235,7 @@ func (a applier) apply(ctx context.Context, objects []manifestObject, namespace 
 	}
 
 	if namespaced {
-		if err := a.ensureNamespace(ctx, namespace); err != nil {
+		if err := a.clients.EnsureNamespace(ctx, namespace, a.confirm); err != nil {
 			return fmt.Errorf("nothing was applied: %w", err)
 		}
 	}
@@ -284,37 +262,6 @@ func (a applier) apply(ctx context.Context, objects []manifestObject, namespace 
 
 	if failed > 0 {
 		return fmt.Errorf("apply completed with %d errors", failed)
-	}
-
-	return nil
-}
-
-// ensureNamespace checks that the target namespace exists, offering to create it
-// if it does not.
-func ensureNamespace(ctx context.Context, namespace string) error {
-	_, err := k8sClient.CoreV1().Namespaces().Get(ctx, namespace, v1.GetOptions{})
-	if err == nil {
-		return nil
-	}
-	if !apierrors.IsNotFound(err) {
-		return fmt.Errorf("could not check namespace '%s': %w", namespace, err)
-	}
-
-	if !utils.ConfirmMessage(fmt.Sprintf("The namespace '%s' does not exist, do you want to create it?", namespace)) {
-		return fmt.Errorf("namespace '%s' does not exist and creation was declined", namespace)
-	}
-
-	ns := &corev1.Namespace{
-		ObjectMeta: v1.ObjectMeta{
-			Name: namespace,
-			Labels: map[string]string{
-				"applier": "maniplacer",
-			},
-		},
-	}
-
-	if _, err := k8sClient.CoreV1().Namespaces().Create(ctx, ns, v1.CreateOptions{}); err != nil {
-		return fmt.Errorf("could not create namespace '%s': %w", namespace, err)
 	}
 
 	return nil
