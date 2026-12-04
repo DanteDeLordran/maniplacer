@@ -46,12 +46,19 @@
     <section id="workflow" aria-labelledby="workflow-title">
       <h2 id="workflow-title">The canonical workflow</h2>
       <ol class="steps">
-        <li><strong>Configure.</strong> Put environment-specific values in <code>config.json</code>, <code>config.yaml</code>, or <code>config.yml</code>.</li>
+        <li><strong>Configure.</strong> Put values in a generic config or a file such as <code>config.production.yaml</code>. Both support <code>.json</code>, <code>.yaml</code>, and <code>.yml</code>.</li>
         <li><strong>Template.</strong> Reference those values from Kubernetes YAML under <code>templates/&lt;namespace&gt;/</code>.</li>
         <li><strong>Generate.</strong> Run <code>maniplacer generate</code>; validated output is written below <code>manifests/&lt;namespace&gt;/</code>. A version is published only once every template renders, so a failed run leaves the previous version as the latest.</li>
         <li><strong>Apply.</strong> Run <code>maniplacer apply</code>; every YAML document in the latest version is checked, then applied.</li>
       </ol>
-      <p>The namespace you generate for is the namespace of the rendered resources: templates see it as <code>{{ .namespace }}</code>. An explicit <code>--namespace</code> overrides the config's <code>namespace</code>; without the flag, a config that names a different namespace is an error.</p>
+      <h3>Choose a config and namespace</h3>
+      <p>On both commands, <code>-c</code> selects an exact file relative to the repository or by absolute path. With <code>-n staging</code>, discovery first looks for a staging config, then a generic config. Without either flag, a generic config takes priority. If only environment configs exist, a sole environment is inferred. Choose between multiple environments with <code>-n</code> or <code>-c</code>.</p>
+      <p>When several formats qualify, choose one at the prompt or pin the file with <code>-c</code>. On <code>generate</code>, <code>-f</code> prefers an extension within the selected group, or sets the parser for an explicit file.</p>
+      <p>Namespace precedence runs from explicit <code>-n</code> to the filename suffix, the config’s <code>namespace</code> field, and finally <code>default</code>. If the suffix and field disagree, align them or pass <code>-n</code> to override both. Templates receive this value as <code>{{ .namespace }}</code>.</p>
+      <pre><code>maniplacer generate -r myapp -c config.production.yaml
+maniplacer apply myapp -c config.production.yaml</code></pre>
+      <p>These commands use <code>templates/production/</code> and <code>manifests/production/</code>. Adding <code>-n staging</code> to both selects the staging directories while using the same config values.</p>
+      <p><strong>Existing projects.</strong> Generic configs and timestamped versions remain supported. A generic config with <code>namespace: production</code> now selects production when you omit <code>-n</code>. Use <code>-n default</code> to target default history explicitly. Apply can read existing manifests when no applicable config is available.</p>
     </section>
     <section id="example" aria-labelledby="example-title">
       <h2 id="example-title">Config to template to output</h2>

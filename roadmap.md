@@ -76,19 +76,15 @@ loop), `internal/cli/apply.go` (`getLatestManifest`),
 
 ## 2. Namespace resolution and config-file naming conventions
 
-**Problem:** `--namespace` currently selects template/output directories, while
-`.namespace` in the config controls the namespace in bundled manifests. These can
-disagree. Generation also selects the template directory before loading config.
+**Status:** Complete. `generate` and `apply` resolve the config and namespace before
+selecting templates or generated manifests. Both accept `--config` and an explicit
+`--namespace` override. Apply also supports existing manifest history when no
+applicable config is available.
 
-**Status:** `--namespace` now sets the rendered `.namespace`, conflicting configs and
-rendered resources are rejected, and `apply` re-checks namespaces before sending
-anything. Config-file naming conventions and `apply --config` remain.
+**Implementation:** `internal/cli/config.go`, `internal/cli/generate.go`,
+`internal/cli/apply.go`, and `internal/cli/config_test.go`.
 
-**Starting points:** `internal/cli/generate.go` (`FindConfigFile`, config loading,
-and template-directory selection), `internal/cli/common.go` (`resolveTarget`),
-`internal/cli/apply.go`, `internal/cli/config_test.go`.
-
-### Proposed convention
+### Config convention
 
 ```text
 myapp/
@@ -102,20 +98,20 @@ Support `config.<namespace>.json`, `config.<namespace>.yaml`, and
 
 ### Resolution rules
 
-- [ ] Define config selection explicitly: `--config` selects a file; an explicit namespace can prefer a matching namespaced config before falling back to a generic config.
-- [ ] Preserve format selection and existing generic JSON/YAML config support.
-- [ ] Require an explicit choice when multiple environment configs are ambiguous; never silently choose an arbitrary environment.
-- [ ] Resolve namespace in this order: explicitly supplied `--namespace`, filename suffix, config `namespace`, then `default`.
+- [x] Define config selection explicitly: `--config` selects a file; an explicit namespace can prefer a matching namespaced config before falling back to a generic config.
+- [x] Preserve format selection and existing generic JSON/YAML config support.
+- [x] Require an explicit choice when multiple environment configs are ambiguous; never silently choose an arbitrary environment.
+- [x] Resolve namespace in this order: explicitly supplied `--namespace`, filename suffix, config `namespace`, then `default`.
 - [x] Use `cmd.Flags().Changed("namespace")` to distinguish an explicit flag from its default value.
 - [x] Treat an explicit namespace flag as a deliberate override; otherwise, reject conflicting filename/config namespaces with a useful error.
 - [x] Validate the resolved namespace and set the template's `.namespace` to that value.
-- [ ] Resolve config and namespace before choosing template and output directories.
-- [ ] Extract shared resolution logic for `generate` and `apply`.
-- [ ] Add `--config` / `-c` to `apply` so it can select the corresponding generated namespace without regenerating manifests.
+- [x] Resolve config and namespace before choosing template and output directories.
+- [x] Extract shared resolution logic for `generate` and `apply`.
+- [x] Add `--config` / `-c` to `apply` so it can select the corresponding generated namespace without regenerating manifests.
 - [x] Reject rendered namespaced resources that conflict with the resolved target; keep cluster-scoped resources without a namespace.
 - [x] Check namespace consistency again before apply so an edited config cannot silently redirect existing manifests.
 
-### Proposed workflow
+### Workflow
 
 ```bash
 maniplacer generate -r myapp -c config.production.yaml
@@ -129,9 +125,9 @@ maniplacer apply myapp -c config.production.yaml -n staging
 **Acceptance criteria**
 
 - [x] Template selection, output directory, rendered namespace, and apply target agree.
-- [ ] Tests cover all supported extensions, generic configs, filename inference, explicit overrides, invalid namespaces, ambiguous configs, and conflicting values.
+- [x] Tests cover all supported extensions, generic configs, filename inference, explicit overrides, invalid namespaces, ambiguous configs, and conflicting values.
 - [x] Cluster-scoped resources remain valid and receive no injected namespace.
-- [ ] README and embedded docs explain config selection, precedence, and migration behavior.
+- [x] README and embedded docs explain config selection, precedence, and migration behavior.
 
 ## 3. Shared Kubernetes clients and ownership labels
 
@@ -258,6 +254,4 @@ go vet ./...
 - Keep feature checkboxes unchecked until their acceptance criteria are met.
 - Update command help, `README.md`, and `internal/cli/docs.html` alongside user-facing changes.
 - Preserve existing generic configs and timestamped manifest history when introducing new conventions.
-- Start the next session with the remaining items of **milestone 2**. Suggested prompt:
-
-  > Read roadmap.md and implement the remaining items of milestone 2: config-file naming conventions and shared namespace resolution for `generate` and `apply`. Keep the existing `--namespace` override and conflict checks, add tests for every supported config filename, run the relevant checks, and update the completed roadmap checkboxes.
+- Start the next session with **milestone 3**. Extract shared Kubernetes clients and add ownership labels to applied resources and pod templates. Confirm that labels propagate to pods and that unrelated labels and workload selectors are preserved.

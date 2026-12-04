@@ -27,73 +27,70 @@ var (
 	dynamicClient dynamic.Interface
 )
 
-var applyCmd = &cobra.Command{
-	Use:   "apply [repository]",
-	Short: "Apply generated Kubernetes manifests for a repository",
-	Long: `Apply the latest generated Kubernetes manifests for a repository.
+func newApplyCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "apply [repository]",
+		Short: "Apply generated Kubernetes manifests for a repository",
+		Long: `Apply the latest generated Kubernetes manifests for a repository.
 
 The target cluster is the current context of the KUBECONFIG environment variable, falling back to ~/.kube/config.
 
-Every YAML document in every manifest of the latest version is applied with server-side apply. Before anything is sent, apply checks that each document is a Kubernetes object, that none sets a namespace other than --namespace, and that the cluster knows every kind; any problem stops the run before a resource changes.
+` + manifestConfigHelp + `
 
-Namespaced resources are applied to --namespace, which is offered for creation if it does not exist. Cluster-scoped resources are applied without a namespace.`,
-	Args: cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		if !utils.IsValidProject() {
-			return fmt.Errorf("current directory is not a valid Maniplacer project")
-		}
+Apply reads the latest version under manifests/<namespace>/. If there is no applicable
+config, apply can still use existing manifests with -n or the default namespace.
 
-		repoName := args[0]
-		if err := utils.ValidateRepoName(repoName); err != nil {
-			return fmt.Errorf("invalid repository name: %w", err)
-		}
+Every YAML document is checked against the resolved namespace before contacting the
+cluster. Apply checks that the cluster knows every kind and offers to create a missing
+namespace before applying resources. Cluster-scoped resources are applied without a namespace.`,
+		Example: `  maniplacer apply myapp -c config.production.yaml
+  maniplacer apply myapp -n staging`,
+		Args: cobra.ExactArgs(1),
+		RunE: runApply,
+	}
+	cmd.Flags().StringP("namespace", "n", utils.DefaultNamespace, "Override the namespace inferred from the config")
+	addConfigFlag(cmd)
+	return cmd
+}
 
-		namespace, err := cmd.Flags().GetString("namespace")
-		if err != nil {
-			return fmt.Errorf("could not get namespace flag: %w", err)
-		}
-		if err := utils.ValidateNamespace(namespace); err != nil {
-			return fmt.Errorf("invalid namespace: %w", err)
-		}
+func runApply(cmd *cobra.Command, args []string) error {
+	target, err := resolveRepoTarget(cmd, args[0])
+	if err != nil {
+		return err
+	}
+	if _, err := target.loadManifestConfig(cmd, ""); err != nil {
+		return err
+	}
 
-		currentPath, err := os.Getwd()
-		if err != nil {
-			return fmt.Errorf("could not get current path: %w", err)
-		}
+	versionDir, err := getLatestManifest(target.ManifestsDir())
+	if err != nil {
+		return err
+	}
 
-		projectPath := filepath.Join(currentPath, repoName, "manifests", namespace)
+	// Check every document before contacting the cluster, so a broken or
+	// misdirected manifest stops the run before anything changes.
+	objects, err := loadManifestObjects(versionDir, target.Namespace)
+	if err != nil {
+		return fmt.Errorf("nothing was applied: %w", err)
+	}
 
-		versionDir, err := getLatestManifest(projectPath)
-		if err != nil {
-			return err
-		}
+	if err := initKubeClients(); err != nil {
+		return fmt.Errorf("error initializing Kubernetes client: %w", err)
+	}
 
-		// Check every document before contacting the cluster, so a broken or
-		// misdirected manifest stops the run before anything changes.
-		objects, err := loadManifestObjects(versionDir, namespace)
-		if err != nil {
-			return fmt.Errorf("nothing was applied: %w", err)
-		}
+	fmt.Printf("Applying %s\n", versionDir)
 
-		if err := initKubeClients(); err != nil {
-			return fmt.Errorf("error initializing Kubernetes client: %w", err)
-		}
-
-		fmt.Printf("Applying %s\n", versionDir)
-
-		a := applier{
-			mapper:          restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(k8sClient.Discovery())),
-			client:          dynamicClient,
-			ensureNamespace: ensureNamespace,
-			out:             cmd.OutOrStdout(),
-		}
-		return a.apply(cmd.Context(), objects, namespace)
-	},
+	a := applier{
+		mapper:          restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(k8sClient.Discovery())),
+		client:          dynamicClient,
+		ensureNamespace: ensureNamespace,
+		out:             cmd.OutOrStdout(),
+	}
+	return a.apply(cmd.Context(), objects, target.Namespace)
 }
 
 func init() {
-	rootCmd.AddCommand(applyCmd)
-	applyCmd.Flags().StringP("namespace", "n", utils.DefaultNamespace, "Namespace to apply resources")
+	rootCmd.AddCommand(newApplyCmd())
 }
 
 func initKubeClients() error {
