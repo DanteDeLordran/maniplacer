@@ -46,7 +46,7 @@ the proposed interface, not functionality that is already available.
 - [x] `apply`: Apply the latest generated version using the Kubernetes API and server-side apply; prompt before creating a missing namespace.
 - [x] `docs`: Serve local documentation.
 - [x] `completion`: Generate shell completion scripts.
-- [ ] `deployed`: List pods deployed by Maniplacer; currently a registered placeholder.
+- [x] `deployed`: List the pods of workloads applied by Maniplacer, by repository and namespace.
 
 ## 1. Atomic generation and unique manifest versions
 
@@ -164,11 +164,11 @@ creation, ownership labeling, and a pod query filtered by the ownership labels.
 
 ## 4. Implement `deployed`
 
-**Dependency:** Milestone 3 provides client reuse and ownership labels.
+**Status:** Complete. `deployed` lists pods through `kube.Clients.ListManagedPods`,
+which sends the ownership label selector to the API server. The cluster client is
+injected, so `internal/cli/deployed_test.go` covers the command with fake clients.
 
-**Starting point:** `internal/cli/deployed.go`.
-
-### Proposed interface
+### Interface
 
 ```bash
 maniplacer deployed -r myapp -n production
@@ -176,28 +176,28 @@ maniplacer deployed --all-namespaces
 maniplacer deployed -r myapp -o json
 ```
 
-- [ ] Replace the placeholder with a `RunE` implementation that lists pods through the typed Kubernetes client.
-- [ ] Always filter by `app.kubernetes.io/managed-by=maniplacer`.
-- [ ] Add optional repository filtering with `--repo` / `-r`; omitting it lists all Maniplacer-managed repositories in scope.
-- [ ] Support `--namespace` / `-n` (default: `default`) and `--all-namespaces` / `-A`; reject an explicit namespace combined with all-namespaces.
-- [ ] Use server-side label selectors rather than fetching unrelated pods and filtering locally.
-- [ ] Provide deterministic table output with namespace, name, ready containers, phase, restarts, and age.
-- [ ] Support `--output` / `-o json` for scripts, keeping diagnostic messages separate from JSON output.
-- [ ] Return a helpful empty-result message and actionable errors for RBAC denial or cluster connection failures.
-- [ ] Use the command context for cancellation.
+- [x] Replace the placeholder with a `RunE` implementation that lists pods through the typed Kubernetes client.
+- [x] Always filter by `app.kubernetes.io/managed-by=maniplacer`.
+- [x] Add optional repository filtering with `--repo` / `-r`; omitting it lists all Maniplacer-managed repositories in scope.
+- [x] Support `--namespace` / `-n` (default: `default`) and `--all-namespaces` / `-A`; reject an explicit namespace combined with all-namespaces.
+- [x] Use server-side label selectors rather than fetching unrelated pods and filtering locally.
+- [x] Provide deterministic table output with namespace, name, ready containers, phase, restarts, and age. The table also shows the repository, which matters when `--repo` is omitted.
+- [x] Support `--output` / `-o json` for scripts, keeping diagnostic messages separate from JSON output.
+- [x] Return a helpful empty-result message and actionable errors for RBAC denial or cluster connection failures.
+- [x] Use the command context for cancellation.
 
 Example table:
 
 ```text
-NAMESPACE   NAME                 READY   PHASE     RESTARTS   AGE
-production  myapp-7c845f9-x2abc   1/1     Running   0          12m
+NAMESPACE    REPOSITORY   NAME                  READY   PHASE     RESTARTS   AGE
+production   myapp        myapp-7c845f9-x2abc   1/1     Running   0          12m
 ```
 
 **Acceptance criteria**
 
-- [ ] Unrelated pods never appear in results.
-- [ ] Fake-client tests cover repository/namespace filtering, all-namespaces, empty results, API errors, readiness/restarts, and JSON output.
-- [ ] Command help, README, and embedded docs describe the completed command and label migration requirement.
+- [x] Unrelated pods never appear in results.
+- [x] Fake-client tests cover repository/namespace filtering, all-namespaces, empty results, API errors, readiness/restarts, and JSON output.
+- [x] Command help, README, and embedded docs describe the completed command and label migration requirement.
 
 ## 5. Apply improvements and integration coverage
 
@@ -252,4 +252,4 @@ go vet ./...
 - Keep feature checkboxes unchecked until their acceptance criteria are met.
 - Update command help, `README.md`, and `internal/cli/docs.html` alongside user-facing changes.
 - Preserve existing generic configs and timestamped manifest history when introducing new conventions.
-- Start the next session with **milestone 4**. Implement the `deployed` command using `kube.Clients.ListManagedPods` and add command-level tests for filtering, output, and errors.
+- Start the next session with **milestone 5**. Add `--kubeconfig`/`--context` to `apply` and `deployed`, then the apply confirmation, `--yes`, and server dry-run. `deployed` already uses the command context; `apply` still needs bounded request timeouts.

@@ -50,6 +50,7 @@
         <li><strong>Template.</strong> Reference those values from Kubernetes YAML under <code>templates/&lt;namespace&gt;/</code>.</li>
         <li><strong>Generate.</strong> Run <code>maniplacer generate</code>; validated output is written below <code>manifests/&lt;namespace&gt;/</code>. A version is published only once every template renders, so a failed run leaves the previous version as the latest.</li>
         <li><strong>Apply.</strong> Run <code>maniplacer apply</code>; every YAML document in the latest version is checked, then applied.</li>
+        <li><strong>Check.</strong> Run <code>maniplacer deployed</code> to list the pods created from the applied workloads.</li>
       </ol>
       <h3>Choose a config and namespace</h3>
       <p>On both commands, <code>-c</code> selects an exact file relative to the repository or by absolute path. With <code>-n staging</code>, discovery first looks for a staging config, then a generic config. Without either flag, a generic config takes priority. If only environment configs exist, a sole environment is inferred. Choose between multiple environments with <code>-n</code> or <code>-c</code>.</p>
@@ -61,7 +62,10 @@ maniplacer apply myapp -c config.production.yaml</code></pre>
       <p><strong>Existing projects.</strong> Generic configs and timestamped versions remain supported. A generic config with <code>namespace: production</code> now selects production when you omit <code>-n</code>. Use <code>-n default</code> to target default history explicitly. Apply can read existing manifests when no applicable config is available.</p>
       <h3>Find pods after apply</h3>
       <p>Apply labels each resource with <code>app.kubernetes.io/managed-by=maniplacer</code> and <code>maniplacer.io/repository=&lt;repo&gt;</code>. Deployments, StatefulSets, DaemonSets, Jobs, and CronJobs pass these labels to newly created pods. The labels also identify Pods applied directly.</p>
-      <pre><code>kubectl get pods -n production -l 'app.kubernetes.io/managed-by=maniplacer,maniplacer.io/repository=myapp'</code></pre>
+      <pre><code>maniplacer deployed -r myapp -n production
+maniplacer deployed --all-namespaces
+maniplacer deployed -r myapp -o json</code></pre>
+      <p><code>deployed</code> asks the API server for pods with those labels, so unrelated pods never appear. Omit <code>-r</code> to include every repository and use <code>-A</code> instead of <code>-n</code> to search every namespace. The table shows namespace, repository, name, ready containers, phase, restarts, and age. With <code>-o json</code>, standard output contains only the JSON document.</p>
       <p>Reapply older workloads. Their pods appear in the query as the controller replaces them or creates new ones. Use a new Job name for the next execution when an existing Job has an immutable pod template.</p>
     </section>
     <section id="example" aria-labelledby="example-title">
